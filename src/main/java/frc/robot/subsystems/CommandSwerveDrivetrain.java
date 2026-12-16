@@ -7,10 +7,12 @@ import java.util.function.Supplier;
 
 import com.ctre.phoenix6.SignalLogger;
 import com.ctre.phoenix6.Utils;
+import com.ctre.phoenix6.configs.Slot0Configs;
 import com.ctre.phoenix6.swerve.SwerveDrivetrainConstants;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.Matrix;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -20,10 +22,12 @@ import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import edu.wpi.first.wpilibj.Notifier;
 import edu.wpi.first.wpilibj.RobotController;
+import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Subsystem;
 import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine;
 
+import frc.robot.generated.TunerConstants;
 import frc.robot.generated.TunerConstants.TunerSwerveDrivetrain;
 
 /**
@@ -239,6 +243,51 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
                 m_hasAppliedOperatorPerspective = true;
             });
         }
+
+        updateSteerGainsFromDashboard();
+    }
+
+    /* Steer gains on the dashboard, so they can be changed while the robot runs. */
+    private static final String kSteerKPKey = "Steer kP";
+    private static final String kSteerKDKey = "Steer kD";
+    private static final double kMaxSteerKP = 200.0;
+    private static final double kMaxSteerKD = 5.0;
+
+    private double m_appliedSteerKP = TunerConstants.FrontLeft.SteerMotorGains.kP;
+    private double m_appliedSteerKD = TunerConstants.FrontLeft.SteerMotorGains.kD;
+    private boolean m_steerGainsPublished = false;
+
+    /**
+     * Sends "Steer kP" and "Steer kD" from the dashboard to all four steer motors
+     * when either number changes. The other steer gains stay as TunerConstants has them.
+     * The motors go back to the TunerConstants values when the robot code restarts.
+     */
+    private void updateSteerGainsFromDashboard() {
+        if (!m_steerGainsPublished) {
+            SmartDashboard.putNumber(kSteerKPKey, m_appliedSteerKP);
+            SmartDashboard.putNumber(kSteerKDKey, m_appliedSteerKD);
+            m_steerGainsPublished = true;
+            return;
+        }
+
+        double kP = MathUtil.clamp(SmartDashboard.getNumber(kSteerKPKey, m_appliedSteerKP), 0.0, kMaxSteerKP);
+        double kD = MathUtil.clamp(SmartDashboard.getNumber(kSteerKDKey, m_appliedSteerKD), 0.0, kMaxSteerKD);
+        if (kP == m_appliedSteerKP && kD == m_appliedSteerKD) {
+            return;
+        }
+
+        Slot0Configs gains = TunerConstants.FrontLeft.SteerMotorGains.clone();
+        gains.kP = kP;
+        gains.kD = kD;
+        for (var module : getModules()) {
+            var status = module.getSteerMotor().getConfigurator().apply(gains);
+            if (!status.isOK()) {
+                DriverStation.reportWarning(
+                    "Steer gains not applied to motor " + module.getSteerMotor().getDeviceID() + ": " + status, false);
+            }
+        }
+        m_appliedSteerKP = kP;
+        m_appliedSteerKD = kD;
     }
 
     private void startSimThread() {
