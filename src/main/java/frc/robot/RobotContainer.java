@@ -9,7 +9,9 @@ import static edu.wpi.first.units.Units.*;
 import com.ctre.phoenix6.swerve.SwerveModule.DriveRequestType;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
@@ -36,8 +38,19 @@ public class RobotContainer {
 
     public final CommandSwerveDrivetrain drivetrain = TunerConstants.createDrivetrain();
 
+    // Dashboard entry for the top turn rate, in rotations per second, so it can be
+    // changed while the robot is running. Kept between 0 and 2.5.
+    private static final String kMaxTurnRateKey = "Max Turn Rate";
+
     public RobotContainer() {
+        SmartDashboard.putNumber(kMaxTurnRateKey, 0.75);
         configureBindings();
+    }
+
+    /** The top turn rate from the dashboard, in radians per second. */
+    private double maxTurnRate() {
+        double rotationsPerSecond = MathUtil.clamp(SmartDashboard.getNumber(kMaxTurnRateKey, 0.75), 0.0, 2.5);
+        return RotationsPerSecond.of(rotationsPerSecond).in(RadiansPerSecond);
     }
 
     private void configureBindings() {
@@ -48,7 +61,7 @@ public class RobotContainer {
             drivetrain.applyRequest(() ->
                 drive.withVelocityX(-joystick.getLeftY() * MaxSpeed) // Drive forward with negative Y (forward)
                     .withVelocityY(-joystick.getLeftX() * MaxSpeed) // Drive left with negative X (left)
-                    .withRotationalRate(-joystick.getRightX() * MaxAngularRate) // Drive counterclockwise with negative X (left)
+                    .withRotationalRate(-joystick.getRightX() * maxTurnRate()) // Drive counterclockwise with negative X (left)
             )
         );
 
