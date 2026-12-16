@@ -26,8 +26,8 @@ public class TunerConstants {
     // Tuned on the robot, 16 Dec 2026: the generator's values (kP 100, kD 0.5, kS 0.1, kV 2.05)
     // made the X44 steer motors correct loudly and constantly. Re-enter these after regenerating.
     private static final Slot0Configs steerGains = new Slot0Configs()
-        .withKP(65).withKI(0).withKD(0.05)
-        .withKS(0.1).withKV(0.5).withKA(0)
+        .withKP(50).withKI(0).withKD(0.05)
+        .withKS(0.02).withKV(2.05).withKA(0)
         .withStaticFeedforwardSign(StaticFeedforwardSignValue.UseClosedLoopSign);
     // When using closed-loop control, the drive motor uses the control
     // output type specified by SwerveModuleConstants.DriveMotorClosedLoopOutput
