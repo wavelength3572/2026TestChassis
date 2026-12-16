@@ -256,6 +256,9 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
     private double m_appliedSteerKP = TunerConstants.FrontLeft.SteerMotorGains.kP;
     private double m_appliedSteerKD = TunerConstants.FrontLeft.SteerMotorGains.kD;
     private boolean m_steerGainsPublished = false;
+    private boolean m_steerGainsReadBack = false;
+    private int m_loopsSinceReadBack = 0;
+    private int m_readBackTries = 0;
 
     /**
      * Sends "Steer kP" and "Steer kD" from the dashboard to all four steer motors
@@ -266,8 +269,15 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
         if (!m_steerGainsPublished) {
             SmartDashboard.putNumber(kSteerKPKey, m_appliedSteerKP);
             SmartDashboard.putNumber(kSteerKDKey, m_appliedSteerKD);
+            publishSteerGainsOnMotor();
             m_steerGainsPublished = true;
             return;
+        }
+
+        // The motor may not answer the first read right after startup; ask again about once a second.
+        if (!m_steerGainsReadBack && m_readBackTries < 10 && ++m_loopsSinceReadBack >= 50) {
+            m_readBackTries++;
+            publishSteerGainsOnMotor();
         }
 
         double kP = MathUtil.clamp(SmartDashboard.getNumber(kSteerKPKey, m_appliedSteerKP), 0.0, kMaxSteerKP);
@@ -288,6 +298,22 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
         }
         m_appliedSteerKP = kP;
         m_appliedSteerKD = kD;
+        m_readBackTries = 0;
+        publishSteerGainsOnMotor();
+    }
+
+    /**
+     * Reads the gains back from the front left steer motor and shows them as
+     * "Steer kP On Motor" and "Steer kD On Motor", so the dashboard shows what the
+     * motor is really using. -1 means the motor did not answer.
+     */
+    private void publishSteerGainsOnMotor() {
+        Slot0Configs onMotor = new Slot0Configs();
+        boolean answered = getModule(0).getSteerMotor().getConfigurator().refresh(onMotor).isOK();
+        m_steerGainsReadBack = answered;
+        m_loopsSinceReadBack = 0;
+        SmartDashboard.putNumber("Steer kP On Motor", answered ? onMotor.kP : -1);
+        SmartDashboard.putNumber("Steer kD On Motor", answered ? onMotor.kD : -1);
     }
 
     private void startSimThread() {
