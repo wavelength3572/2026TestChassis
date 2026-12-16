@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import com.ctre.phoenix6.SignalLogger;
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.configs.Slot0Configs;
 import com.ctre.phoenix6.swerve.SwerveDrivetrainConstants;
@@ -244,76 +245,121 @@ public class CommandSwerveDrivetrain extends TunerSwerveDrivetrain implements Su
             });
         }
 
-        updateSteerGainsFromDashboard();
+        updateGainsFromDashboard();
     }
 
-    /* Steer gains on the dashboard, so they can be changed while the robot runs. */
-    private static final String kSteerKPKey = "Steer kP";
-    private static final String kSteerKDKey = "Steer kD";
-    private static final double kMaxSteerKP = 200.0;
-    private static final double kMaxSteerKD = 5.0;
+    /*
+     * Motor gains on the dashboard, so they can be changed while the robot runs.
+     * Each starts at its TunerConstants value and goes back to it when the robot code restarts.
+     * The drive gains only matter when a request drives closed-loop (DriveRequestType.Velocity);
+     * the default teleop drive is open-loop and does not use them.
+     */
+    private static final String[] kGainNames = {"kP", "kI", "kD", "kS", "kV", "kA"};
+    private static final double[] kSteerGainMax = {200.0, 50.0, 5.0, 2.0, 10.0, 2.0};
+    private static final double[] kDriveGainMax = {5.0, 5.0, 1.0, 2.0, 1.0, 1.0};
 
-    private double m_appliedSteerKP = TunerConstants.FrontLeft.SteerMotorGains.kP;
-    private double m_appliedSteerKD = TunerConstants.FrontLeft.SteerMotorGains.kD;
-    private boolean m_steerGainsPublished = false;
-    private boolean m_steerGainsReadBack = false;
+    private final double[] m_steerGains = gainsOf(TunerConstants.FrontLeft.SteerMotorGains);
+    private final double[] m_driveGains = gainsOf(TunerConstants.FrontLeft.DriveMotorGains);
+    private boolean m_gainsPublished = false;
+    private boolean m_gainsReadBack = false;
     private int m_loopsSinceReadBack = 0;
     private int m_readBackTries = 0;
 
-    /**
-     * Sends "Steer kP" and "Steer kD" from the dashboard to all four steer motors
-     * when either number changes. The other steer gains stay as TunerConstants has them.
-     * The motors go back to the TunerConstants values when the robot code restarts.
-     */
-    private void updateSteerGainsFromDashboard() {
-        if (!m_steerGainsPublished) {
-            SmartDashboard.putNumber(kSteerKPKey, m_appliedSteerKP);
-            SmartDashboard.putNumber(kSteerKDKey, m_appliedSteerKD);
-            publishSteerGainsOnMotor();
-            m_steerGainsPublished = true;
-            return;
-        }
+    private static double[] gainsOf(Slot0Configs gains) {
+        return new double[] {gains.kP, gains.kI, gains.kD, gains.kS, gains.kV, gains.kA};
+    }
 
-        // The motor may not answer the first read right after startup; ask again about once a second.
-        if (!m_steerGainsReadBack && m_readBackTries < 10 && ++m_loopsSinceReadBack >= 50) {
-            m_readBackTries++;
-            publishSteerGainsOnMotor();
-        }
-
-        double kP = MathUtil.clamp(SmartDashboard.getNumber(kSteerKPKey, m_appliedSteerKP), 0.0, kMaxSteerKP);
-        double kD = MathUtil.clamp(SmartDashboard.getNumber(kSteerKDKey, m_appliedSteerKD), 0.0, kMaxSteerKD);
-        if (kP == m_appliedSteerKP && kD == m_appliedSteerKD) {
-            return;
-        }
-
-        Slot0Configs gains = TunerConstants.FrontLeft.SteerMotorGains.clone();
-        gains.kP = kP;
-        gains.kD = kD;
-        for (var module : getModules()) {
-            var status = module.getSteerMotor().getConfigurator().apply(gains);
-            if (!status.isOK()) {
-                DriverStation.reportWarning(
-                    "Steer gains not applied to motor " + module.getSteerMotor().getDeviceID() + ": " + status, false);
-            }
-        }
-        m_appliedSteerKP = kP;
-        m_appliedSteerKD = kD;
-        m_readBackTries = 0;
-        publishSteerGainsOnMotor();
+    /** Copies the six numbers into a copy of the TunerConstants gains, keeping its other settings. */
+    private static Slot0Configs withGains(Slot0Configs base, double[] values) {
+        Slot0Configs gains = base.clone();
+        gains.kP = values[0];
+        gains.kI = values[1];
+        gains.kD = values[2];
+        gains.kS = values[3];
+        gains.kV = values[4];
+        gains.kA = values[5];
+        return gains;
     }
 
     /**
-     * Reads the gains back from the front left steer motor and shows them as
-     * "Steer kP On Motor" and "Steer kD On Motor", so the dashboard shows what the
-     * motor is really using. -1 means the motor did not answer.
+     * Reads "Steer kP" ... "Steer kA" and "Drive kP" ... "Drive kA" from the dashboard and,
+     * when any number of a group has changed, sends that group to all four of its motors.
      */
-    private void publishSteerGainsOnMotor() {
-        Slot0Configs onMotor = new Slot0Configs();
-        boolean answered = getModule(0).getSteerMotor().getConfigurator().refresh(onMotor).isOK();
-        m_steerGainsReadBack = answered;
+    private void updateGainsFromDashboard() {
+        if (!m_gainsPublished) {
+            for (int i = 0; i < kGainNames.length; i++) {
+                SmartDashboard.putNumber("Steer " + kGainNames[i], m_steerGains[i]);
+                SmartDashboard.putNumber("Drive " + kGainNames[i], m_driveGains[i]);
+            }
+            publishGainsOnMotor();
+            m_gainsPublished = true;
+            return;
+        }
+
+        // The motors may not answer the first read right after startup; ask again about once a second.
+        if (!m_gainsReadBack && m_readBackTries < 10 && ++m_loopsSinceReadBack >= 50) {
+            m_readBackTries++;
+            publishGainsOnMotor();
+        }
+
+        boolean steerChanged = readGains("Steer ", m_steerGains, kSteerGainMax);
+        boolean driveChanged = readGains("Drive ", m_driveGains, kDriveGainMax);
+        if (!steerChanged && !driveChanged) {
+            return;
+        }
+
+        Slot0Configs steer = withGains(TunerConstants.FrontLeft.SteerMotorGains, m_steerGains);
+        Slot0Configs drive = withGains(TunerConstants.FrontLeft.DriveMotorGains, m_driveGains);
+        for (var module : getModules()) {
+            if (steerChanged) {
+                warnIfNotApplied("Steer", module.getSteerMotor().getDeviceID(),
+                    module.getSteerMotor().getConfigurator().apply(steer));
+            }
+            if (driveChanged) {
+                warnIfNotApplied("Drive", module.getDriveMotor().getDeviceID(),
+                    module.getDriveMotor().getConfigurator().apply(drive));
+            }
+        }
+        m_readBackTries = 0;
+        publishGainsOnMotor();
+    }
+
+    /** Reads one group's numbers from the dashboard into values; true when any of them changed. */
+    private static boolean readGains(String prefix, double[] values, double[] max) {
+        boolean changed = false;
+        for (int i = 0; i < kGainNames.length; i++) {
+            double value = MathUtil.clamp(SmartDashboard.getNumber(prefix + kGainNames[i], values[i]), 0.0, max[i]);
+            if (value != values[i]) {
+                values[i] = value;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static void warnIfNotApplied(String group, int motorId, StatusCode status) {
+        if (!status.isOK()) {
+            DriverStation.reportWarning(group + " gains not applied to motor " + motorId + ": " + status, false);
+        }
+    }
+
+    /**
+     * Reads the gains back from the front left module's two motors and shows them as
+     * "Steer On Motor" and "Drive On Motor" (kP, kI, kD, kS, kV, kA), so the dashboard
+     * shows what the motors are really using. An empty list means the motor did not answer.
+     */
+    private void publishGainsOnMotor() {
+        Slot0Configs steer = new Slot0Configs();
+        Slot0Configs drive = new Slot0Configs();
+        boolean steerAnswered = getModule(0).getSteerMotor().getConfigurator().refresh(steer).isOK();
+        boolean driveAnswered = getModule(0).getDriveMotor().getConfigurator().refresh(drive).isOK();
+        m_gainsReadBack = steerAnswered && driveAnswered;
         m_loopsSinceReadBack = 0;
-        SmartDashboard.putNumber("Steer kP On Motor", answered ? onMotor.kP : -1);
-        SmartDashboard.putNumber("Steer kD On Motor", answered ? onMotor.kD : -1);
+        SmartDashboard.putNumberArray("Steer On Motor", steerAnswered ? gainsOf(steer) : new double[0]);
+        SmartDashboard.putNumberArray("Drive On Motor", driveAnswered ? gainsOf(drive) : new double[0]);
+        // The two single numbers from before, kept so an existing dashboard layout still works.
+        SmartDashboard.putNumber("Steer kP On Motor", steerAnswered ? steer.kP : -1);
+        SmartDashboard.putNumber("Steer kD On Motor", steerAnswered ? steer.kD : -1);
     }
 
     private void startSimThread() {
