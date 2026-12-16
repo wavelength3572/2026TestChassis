@@ -23,7 +23,8 @@ import frc.robot.subsystems.CommandSwerveDrivetrain;
 
 public class RobotContainer {
     private double MaxSpeed = 1.0 * TunerConstants.kSpeedAt12Volts.in(MetersPerSecond); // kSpeedAt12Volts desired top speed
-    private double MaxAngularRate = RotationsPerSecond.of(0.75).in(RadiansPerSecond); // 3/4 of a rotation per second max angular velocity
+    private static final double kDefaultMaxTurnRate = 1.25; // rotations per second; the dashboard's "Max Turn Rate" starts here
+    private double MaxAngularRate = RotationsPerSecond.of(kDefaultMaxTurnRate).in(RadiansPerSecond); // used for the rotational deadband
 
     /* Setting up bindings for necessary control of the swerve drive platform */
     private final SwerveRequest.FieldCentric drive = new SwerveRequest.FieldCentric()
@@ -43,13 +44,13 @@ public class RobotContainer {
     private static final String kMaxTurnRateKey = "Max Turn Rate";
 
     public RobotContainer() {
-        SmartDashboard.putNumber(kMaxTurnRateKey, 0.75);
+        SmartDashboard.putNumber(kMaxTurnRateKey, kDefaultMaxTurnRate);
         configureBindings();
     }
 
     /** The top turn rate from the dashboard, in radians per second. */
     private double maxTurnRate() {
-        double rotationsPerSecond = MathUtil.clamp(SmartDashboard.getNumber(kMaxTurnRateKey, 0.75), 0.0, 2.5);
+        double rotationsPerSecond = MathUtil.clamp(SmartDashboard.getNumber(kMaxTurnRateKey, kDefaultMaxTurnRate), 0.0, 2.5);
         return RotationsPerSecond.of(rotationsPerSecond).in(RadiansPerSecond);
     }
 
