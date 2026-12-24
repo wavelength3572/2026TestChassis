@@ -4,19 +4,20 @@
 
 package frc.robot;
 
-import static edu.wpi.first.units.Units.*;
+import static org.wpilib.units.Units.*;
 
 import com.ctre.phoenix6.swerve.SwerveModule.DriveRequestType;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 
-import edu.wpi.first.math.MathUtil;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
-import edu.wpi.first.wpilibj2.command.Command;
-import edu.wpi.first.wpilibj2.command.Commands;
-import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
-import edu.wpi.first.wpilibj2.command.button.RobotModeTriggers;
-import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine.Direction;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
+import org.wpilib.command2.button.CommandXboxController;
+import org.wpilib.command2.button.RobotModeTriggers;
+import org.wpilib.command2.sysid.SysIdRoutine.Direction;
+import org.wpilib.driverstation.XboxController;
+import org.wpilib.tunable.TunableDouble;
+import org.wpilib.tunable.Tunables;
 
 import frc.robot.generated.TunerConstants;
 import frc.robot.subsystems.CommandSwerveDrivetrain;
@@ -35,22 +36,34 @@ public class RobotContainer {
 
     private final Telemetry logger = new Telemetry(MaxSpeed);
 
-    private final CommandXboxController joystick = new CommandXboxController(0);
+    private final CommandXboxController joystick = new CommandXboxController(makeController(0));
+
+    /**
+     * 2027 gamepads apply a 0.1 stick deadband by default. The swerve requests below already
+     * apply a 10% deadband, so turn the gamepad's off to keep the 2026 feel instead of stacking two.
+     */
+    private static XboxController makeController(int port) {
+        XboxController controller = new XboxController(port);
+        controller.setLeftXDeadband(0.0);
+        controller.setLeftYDeadband(0.0);
+        controller.setRightXDeadband(0.0);
+        controller.setRightYDeadband(0.0);
+        return controller;
+    }
 
     public final CommandSwerveDrivetrain drivetrain = TunerConstants.createDrivetrain();
 
-    // Dashboard entry for the top turn rate, in rotations per second, so it can be
-    // changed while the robot is running. Kept between 0 and 2.5.
-    private static final String kMaxTurnRateKey = "Max Turn Rate";
+    // Tunable for the top turn rate, in rotations per second, so it can be
+    // changed from Elastic or AdvantageScope while the robot is running. Kept between 0 and 2.5.
+    private final TunableDouble m_maxTurnRate = Tunables.addDouble("Max Turn Rate", kDefaultMaxTurnRate);
 
     public RobotContainer() {
-        SmartDashboard.putNumber(kMaxTurnRateKey, kDefaultMaxTurnRate);
         configureBindings();
     }
 
     /** The top turn rate from the dashboard, in radians per second. */
     private double maxTurnRate() {
-        double rotationsPerSecond = MathUtil.clamp(SmartDashboard.getNumber(kMaxTurnRateKey, kDefaultMaxTurnRate), 0.0, 2.5);
+        double rotationsPerSecond = Math.clamp(m_maxTurnRate.get(), 0.0, 2.5);
         return RotationsPerSecond.of(rotationsPerSecond).in(RadiansPerSecond);
     }
 
@@ -78,12 +91,12 @@ public class RobotContainer {
             point.withModuleDirection(new Rotation2d(-joystick.getLeftY(), -joystick.getLeftX()))
         ));
 
-        // Run SysId routines when holding back/start and X/Y.
+        // Run SysId routines when holding view (back) / menu (start) and X/Y.
         // Note that each routine should be run exactly once in a single log.
-        joystick.back().and(joystick.y()).whileTrue(drivetrain.sysIdDynamic(Direction.kForward));
-        joystick.back().and(joystick.x()).whileTrue(drivetrain.sysIdDynamic(Direction.kReverse));
-        joystick.start().and(joystick.y()).whileTrue(drivetrain.sysIdQuasistatic(Direction.kForward));
-        joystick.start().and(joystick.x()).whileTrue(drivetrain.sysIdQuasistatic(Direction.kReverse));
+        joystick.view().and(joystick.y()).whileTrue(drivetrain.sysIdDynamic(Direction.FORWARD));
+        joystick.view().and(joystick.x()).whileTrue(drivetrain.sysIdDynamic(Direction.REVERSE));
+        joystick.menu().and(joystick.y()).whileTrue(drivetrain.sysIdQuasistatic(Direction.FORWARD));
+        joystick.menu().and(joystick.x()).whileTrue(drivetrain.sysIdQuasistatic(Direction.REVERSE));
 
         // Reset the field-centric heading on left bumper press.
         joystick.leftBumper().onTrue(drivetrain.runOnce(drivetrain::seedFieldCentric));
@@ -97,7 +110,7 @@ public class RobotContainer {
         return Commands.sequence(
             // Reset our field centric heading to match the robot
             // facing away from our alliance station wall (0 deg).
-            drivetrain.runOnce(() -> drivetrain.seedFieldCentric(Rotation2d.kZero)),
+            drivetrain.runOnce(() -> drivetrain.seedFieldCentric(Rotation2d.ZERO)),
             // Then slowly drive forward (away from us) for 5 seconds.
             drivetrain.applyRequest(() ->
                 drive.withVelocityX(0.5)
